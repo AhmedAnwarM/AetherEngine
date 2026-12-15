@@ -29,6 +29,14 @@ protocol AVIOProvider: AnyObject {
     /// Disarm the deadline armed by `beginReadDeadline`.
     func endReadDeadline()
 
+    /// A newer seek ends the read parked on an older position: it returns as an abort, like a passed
+    /// deadline, instead of holding the demuxer's access lock until that position's bytes arrive.
+    /// Any thread. Holds until `clearReadInterrupt()`, which every reposition calls.
+    func interruptRead()
+
+    /// Lifts `interruptRead()`; called under the demuxer's access lock before a reposition reads.
+    func clearReadInterrupt()
+
     /// True when a read aborted because the deadline passed. Authoritative over the seek's return
     /// value: matroska can report success on a partial index after a deadline abort.
     var readDeadlineFired: Bool { get }
@@ -84,6 +92,9 @@ protocol AVIOProvider: AnyObject {
 }
 
 extension AVIOProvider {
+    /// Custom sources keep their reads ending on their own transport's terms.
+    func interruptRead() {}
+    func clearReadInterrupt() {}
     func markOpenPhaseFinished() {}
     func beginIndexPass() {}
     func endIndexPass() {}

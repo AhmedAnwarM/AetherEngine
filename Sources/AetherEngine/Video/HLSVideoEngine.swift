@@ -5234,6 +5234,12 @@ public final class HLSVideoEngine: @unchecked Sendable {
         var oldPumpExited = true
         if let old {
             old.stop()
+            // `producer` is already nil, so whatever the old pump's read returns is a superseded
+            // exit (audit HLS-1). Ending that read here is what lets the pump finish now: parked on a
+            // position nothing wants any more (a scrub made while the last one was still loading), it
+            // otherwise held the shared demuxer until those bytes came or the 5 s wait below gave up
+            // and the #79 path paid for a fresh demuxer.
+            dem.interruptRead()
             oldPumpExited = old.waitForFinish(timeout: 5.0)
             stopWaitMs = msSince(restartStart)
         }

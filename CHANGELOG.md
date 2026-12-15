@@ -10,7 +10,19 @@ the public-API contract.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- **A seek made while the previous one is still loading no longer waits for that download.**
+  The demuxer's read parked on the position the earlier seek asked for held its access lock until those
+  bytes arrived, so the newer seek's reposition queued behind it: on a source slow to start a new range, a
+  viewer's second scrub first waited out the first one's download. The native route waited up to 5 s for the
+  old pump to finish and then paid for a fresh demuxer (the #79 path). A newer seek now interrupts that read
+  (`AVIOReader.interruptRead()`, lifted by the next reposition), on the software route when its seek has to
+  reposition the source and on the native route when the producer restarts. Measured with `aetherctl play
+  --host-calls rescrub --seek-pattern 300,600` against an origin that holds every new range 6 s: native
+  playing again at the second target after 17.9 s, 28.6 s and 31.2 s before, 9.1 s, 9.4 s and 9.8 s after
+  (the old pump's stop wait from up to 5004 ms to at most 1 ms, no fresh-demuxer reopen); software 6.2 s
+  before, 2.9 s and 3.0 s after.
 
 ## [7.62.0] - 2026-11-09
 

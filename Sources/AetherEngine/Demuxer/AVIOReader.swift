@@ -2158,8 +2158,36 @@ final class AVIOReader: AVIOProvider, @unchecked Sendable {
     func beginReadByteBudget(_ bytes: Int64) { readByteBudget.begin(bytes) }
     func endReadByteBudget() { readByteBudget.end() }
 
-    /// Deadline expired; latches `readDeadlineFired` at the check sites.
-    private var readDeadlinePassedOrAborted: Bool { isPastReadDeadline }
+    /// A newer seek no longer wants the bytes this read is waiting for. Set from the seek's thread
+    /// while the demux thread is parked in a read, so it is a leaf lock like `isClosed`, never held
+    /// across another lock. Cleared by the next reposition (`Demuxer.clearLatchedReadStateLocked`),
+    /// so it ends the read in flight and nothing after the seek.
+    ///
+    /// Measured on a source that holds every new download 3 s (tvOS simulator, software route): a
+    /// seek made while an earlier one was still waiting for its first byte queued behind that read
+    /// on the demuxer's access lock, then started its own download only once the first spot's data
+    /// arrived, 5.3 s after the press. The native route waited out `waitForFinish` (5 s) and then
+    /// reopened a fresh demuxer.
+    private let readInterruptLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private var readInterruptRequested: Bool { readInterruptLock.withLock { $0 } }
+
+    /// Ends the read in flight (and any read before the next reposition) as an abort, like a passed
+    /// deadline. Safe from any thread, and cheap: it wakes the forward wait, it does not touch the
+    /// connection, which the next read either reuses or replaces at its own position.
+    func interruptRead() {
+        readInterruptLock.withLock { $0 = true }
+        winCond.lock()
+        winCond.broadcast()
+        winCond.unlock()
+    }
+
+    func clearReadInterrupt() {
+        readInterruptLock.withLock { $0 = false }
+    }
+
+    /// Deadline expired or a newer seek interrupted the read; latches `readDeadlineFired` at the
+    /// check sites.
+    private var readDeadlinePassedOrAborted: Bool { isPastReadDeadline || readInterruptRequested }
 
     // Streaming task/session held so teardown can cancel and unblock streamDownloadSync.
     private var streamingSession: URLSession?
@@ -2919,8 +2947,8 @@ final class AVIOReader: AVIOProvider, @unchecked Sendable {
                 winCond.unlock()
                 diag.recordStallWait(ms: msSince(waitStart), signaled: signaled)
                 // Check deadline before stall handling to avoid misrouting a
-                // deadline wake as a socket stall (which would reconnect).
-                if isPastReadDeadline { continue }
+                // deadline (or interrupt) wake as a socket stall (which would reconnect).
+                if readDeadlinePassedOrAborted { continue }
                 if !signaled {
                     if recordReconnectAndShouldGiveUp() {
                         EngineLog.emit("[AVIOReader] \(label) stall gave up at offset \(frontier) (\(unproductiveReconnects) unproductive)\(isLive ? " [live source lost]" : "")", category: .demux)

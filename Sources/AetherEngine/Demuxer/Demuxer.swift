@@ -2954,6 +2954,8 @@ public final class Demuxer: @unchecked Sendable {
     /// session). Cleared before every reposition, and after one that ran under a deadline. A closed or
     /// stopped source keeps its error, so a real teardown still wins. Caller holds `accessLock`.
     private func clearLatchedReadStateLocked(_ ctx: UnsafeMutablePointer<AVFormatContext>) {
+        // A seek's interrupt ended the read it was meant for once the reposition holds the lock.
+        avioProvider?.clearReadInterrupt()
         guard !isCloseRequested, probeControl?.isStopped != true, let pb = ctx.pointee.pb else { return }
         pb.pointee.eof_reached = 0
         pb.pointee.error = 0
@@ -3469,6 +3471,14 @@ public final class Demuxer: @unchecked Sendable {
 
     /// Fast lock-free unblock: AVIO read callback returns -1, av_read_frame returns
     /// at once. No resource freeing. Call before close() when cancelling a pump.
+    /// A newer seek no longer wants the position the read in flight is waiting for: end that read
+    /// now so the reposition can take `accessLock`, instead of queueing behind it until the old
+    /// position's bytes arrive (up to `AVIOReader.connStallTimeout`). Any thread; the demuxer stays
+    /// usable, unlike `markClosed()`. The caller must already have made that read's result stale.
+    func interruptRead() {
+        avioProvider?.interruptRead()
+    }
+
     func markClosed() {
         interrupt.requestClose()
         closeRequestLock.lock()
