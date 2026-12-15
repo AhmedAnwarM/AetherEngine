@@ -633,7 +633,7 @@ private final class Stage {
             scaler = nil; rgba = nil; scaled = nil
             return
         }
-        guard #available(tvOS 27.1, *), MTLFXSpatialScalerDescriptor.supportsDevice(gpu.device) else {
+        guard #available(tvOS 27.2, *), MTLFXSpatialScalerDescriptor.supportsDevice(gpu.device) else {
             throw UpscaleError("MetalFX spatial scaling unsupported")
         }
         let d = MTLFXSpatialScalerDescriptor()
@@ -721,7 +721,7 @@ private final class Stage {
         let mlOut = try ml?.process(input, frameIndex: frameIndex, timeout: mlTimeout, submit: submit, times: &times)
         let output: CVPixelBuffer
 
-        if #available(tvOS 27.1, *), let scaler = scaler as? any MTLFXSpatialScaler, let rgba, let scaled {
+        if #available(tvOS 27.2, *), let scaler = scaler as? any MTLFXSpatialScaler, let rgba, let scaled {
             let t0 = DispatchTime.now().uptimeNanoseconds
             output = try makeOutput(format: format, width: plan.targetWidth, height: plan.targetHeight)
             let source = mlOut ?? input
