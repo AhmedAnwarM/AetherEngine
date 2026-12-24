@@ -47,37 +47,57 @@ final class AudioTapMonotonicFilter: @unchecked Sendable {
         self.downstream = downstream
     }
 
+    /// Delivers `buf`, or loses it when the stream is full: for a source that cannot wait.
     func accept(_ buf: AudioTapBuffer) {
         lock.lock()
         defer { lock.unlock() }
+        let accepted = deliver(buf)
+        if !accepted, !pendingDiscontinuity {
+            EngineLog.emit("[AudioTap] consumer behind, stream full, dropping from \(buf.sourceTime)s",
+                           category: .engine)
+        }
+        pendingDiscontinuity = !accepted
+    }
+
+    /// Delivers `buf` unless the stream is full. Then it returns false and nothing has changed, so
+    /// a source that holds its buffers offers the same one again later and the consumer misses none.
+    func offer(_ buf: AudioTapBuffer) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let previousEnd = lastEnd
+        guard deliver(buf) else {
+            lastEnd = previousEnd
+            return false
+        }
+        pendingDiscontinuity = false
+        return true
+    }
+
+    /// Applies the gate and hands the buffer downstream; false when it was refused.
+    private func deliver(_ buf: AudioTapBuffer) -> Bool {
         let frames = Int(buf.buffer.frameLength)
         let decision = AudioTapMonotonicGate.decide(
             sourceTime: buf.sourceTime, frameLength: frames, discontinuity: buf.discontinuity,
             lastEnd: lastEnd, sampleRate: sampleRate, overlapTrimThreshold: threshold)
         switch decision {
         case .pass:
-            emit(buf, sourceTime: buf.sourceTime, discontinuity: buf.discontinuity, frames: frames)
+            return emit(buf, sourceTime: buf.sourceTime, discontinuity: buf.discontinuity, frames: frames)
         case .forceDiscontinuity:
-            emit(buf, sourceTime: buf.sourceTime, discontinuity: true, frames: frames)
+            return emit(buf, sourceTime: buf.sourceTime, discontinuity: true, frames: frames)
         case .drop:
-            break
+            return true
         case .trim(let dropFrames):
             guard let trimmed = Self.trimmedBuffer(buf.buffer, dropFrames: dropFrames),
-                  let anchor = lastEnd else { break }
-            emit(buf.restamped(buffer: trimmed, discontinuity: false), sourceTime: anchor,
-                 discontinuity: false, frames: frames - dropFrames)
+                  let anchor = lastEnd else { return true }
+            return emit(buf.restamped(buffer: trimmed, discontinuity: false), sourceTime: anchor,
+                        discontinuity: false, frames: frames - dropFrames)
         }
     }
 
-    private func emit(_ buf: AudioTapBuffer, sourceTime: Double, discontinuity: Bool, frames: Int) {
+    private func emit(_ buf: AudioTapBuffer, sourceTime: Double, discontinuity: Bool, frames: Int) -> Bool {
         lastEnd = sourceTime + Double(frames) / sampleRate
-        let accepted = downstream(buf.restamped(sourceTime: sourceTime,
-                                                discontinuity: discontinuity || pendingDiscontinuity))
-        if !accepted, !pendingDiscontinuity {
-            EngineLog.emit("[AudioTap] consumer behind, stream full, dropping from \(sourceTime)s",
-                           category: .engine)
-        }
-        pendingDiscontinuity = !accepted
+        return downstream(buf.restamped(sourceTime: sourceTime,
+                                        discontinuity: discontinuity || pendingDiscontinuity))
     }
 
     /// Copy the trailing `frameLength - dropFrames` mono Float32 frames into a fresh buffer.

@@ -59,6 +59,32 @@ final class AudioTapControllerTests: XCTestCase {
         controller.teardown()
     }
 
+    /// A source that holds its buffers loses none: a refused one is offered again and arrives as if
+    /// nothing had happened.
+    func testARefusedOfferCanBeRepeatedWithoutAGap() async {
+        func packet(_ index: Int) -> AudioTapBuffer {
+            let pcm = AVAudioPCMBuffer(pcmFormat: AetherEngine.audioTapFormat, frameCapacity: 4800)!
+            pcm.frameLength = 4800
+            return AudioTapBuffer(buffer: pcm, sourceTime: Double(index) / 10, discontinuity: false)
+        }
+        let controller = AudioTapController()
+        let stream = controller.makeStream(startReader: { onStop in onStop {} })
+        let offer = controller.makeOffer()!
+        let capacity = AudioTapController.streamCapacity
+        for index in 0..<capacity { XCTAssertTrue(offer(packet(index))) }
+        XCTAssertFalse(offer(packet(capacity)))
+        XCTAssertFalse(offer(packet(capacity)))
+        var iterator = stream.makeAsyncIterator()
+        _ = await iterator.next()
+        XCTAssertTrue(offer(packet(capacity)))
+        for index in 1...capacity {
+            let buffer = await iterator.next()!
+            XCTAssertEqual(buffer.sourceTime, Double(index) / 10, accuracy: 1e-6)
+            XCTAssertFalse(buffer.discontinuity)
+        }
+        controller.teardown()
+    }
+
     func testTeardownStopsReaderAndYieldGoesDead() {
         let controller = AudioTapController()
         var stopped = false

@@ -16,9 +16,10 @@ final class LoopbackAudioReaderTests: XCTestCase {
         var emitted: [AudioTapBuffer] = []
         var segmentSeconds: Double = 1.0
         var chunkSeconds: Double = 1.0
+        var room = Int.max                   // buffers the stream still takes
     }
 
-    private func makeReader(_ w: World) -> LoopbackAudioReader {
+    private func makeReader(_ w: World, leadSeconds: Double = AudioTapDefaults.leadSeconds) -> LoopbackAudioReader {
         let deps = LoopbackAudioReader.Dependencies(
             playhead: { w.playhead },
             shiftSeconds: { w.shift },
@@ -40,9 +41,14 @@ final class LoopbackAudioReaderTests: XCTestCase {
                                          + Double(n) * w.chunkSeconds)
                 }
             },
-            emit: { w.emitted.append($0) }
+            emit: {
+                guard w.room > 0 else { return false }
+                w.room -= 1
+                w.emitted.append($0)
+                return true
+            }
         )
-        return LoopbackAudioReader(deps: deps)
+        return LoopbackAudioReader(deps: deps, leadSeconds: leadSeconds)
     }
 
     func testDecodesForwardWithinLeadThenSleeps() {
@@ -163,6 +169,46 @@ final class LoopbackAudioReaderTests: XCTestCase {
         let last = w.emitted.last!.sourceTime
         XCTAssertGreaterThanOrEqual(last, 59.75)
         XCTAssertLessThanOrEqual(last, 59.75 + AudioTapDefaults.leadSeconds)
+    }
+
+    /// A longer lead hands over everything produced, once and gap-free, and then follows the producer.
+    func testALongLeadReachesAsFarAsSegmentsAreProduced() {
+        let w = World()
+        w.segments = Set(0...49); w.highestStored = 49
+        w.segmentSeconds = 4; w.chunkSeconds = 0.5
+        let reader = makeReader(w, leadSeconds: 300)
+        for _ in 0..<60 { _ = reader.runOnce() }
+        XCTAssertEqual(w.decoded, Array(0...49))
+        XCTAssertEqual(w.emitted.last!.sourceTime, 199.5, accuracy: 0.001)
+        w.segments.insert(50); w.highestStored = 50
+        XCTAssertEqual(reader.runOnce(), .decoded)
+        XCTAssertEqual(w.emitted.last!.sourceTime, 203.5, accuracy: 0.001)
+        XCTAssertEqual(w.emitted.filter(\.discontinuity).count, 1)
+        // A skip ahead inside what was heard is no seek for the reader: nothing is decoded twice.
+        w.playhead = 90
+        for _ in 0..<4 { XCTAssertEqual(reader.runOnce(), .slept) }
+        XCTAssertEqual(w.decoded, Array(0...50))
+    }
+
+    /// A consumer slower than the decode loses nothing: the reader keeps what the stream has no room
+    /// for, stops decoding, and goes on where it was.
+    func testAFullStreamHoldsTheReaderBackWithoutLosingSound() {
+        let w = World()
+        w.segments = Set(0...49); w.highestStored = 49
+        w.segmentSeconds = 4; w.chunkSeconds = 0.5
+        w.room = 20
+        let reader = makeReader(w, leadSeconds: 300)
+        for _ in 0..<10 { _ = reader.runOnce() }
+        XCTAssertEqual(w.emitted.count, 20)
+        XCTAssertEqual(w.decoded, [0, 1, 2])
+        XCTAssertEqual(reader.runOnce(), .slept)
+        w.room = 1000
+        for _ in 0..<60 { _ = reader.runOnce() }
+        XCTAssertEqual(w.emitted.count, 400)
+        for (a, b) in zip(w.emitted, w.emitted.dropFirst()) {
+            XCTAssertEqual(b.sourceTime - a.sourceTime, 0.5, accuracy: 0.0001)
+            XCTAssertFalse(b.discontinuity)
+        }
     }
 
     func testBackwardSeekReanchors() {

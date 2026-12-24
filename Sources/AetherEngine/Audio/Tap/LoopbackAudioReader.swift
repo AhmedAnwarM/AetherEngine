@@ -21,8 +21,8 @@ final class LoopbackAudioReader: @unchecked Sendable {
         let highestStoredIndex: @Sendable () -> Int
         /// Decode one composed segment to playlist-axis chunks (AudioTapSegmentDecoder.decode).
         let decodeSegment: @Sendable (Data, Data) -> [AudioTapChunk]
-        /// Deliver one tap buffer to the consumer stream.
-        let emit: @Sendable (AudioTapBuffer) -> Void
+        /// Offer one tap buffer to the consumer stream; false when it has no room right now.
+        let emit: @Sendable (AudioTapBuffer) -> Bool
     }
 
     enum StepResult: Equatable {
@@ -35,6 +35,8 @@ final class LoopbackAudioReader: @unchecked Sendable {
     static let maxMissStreak = 3
 
     private let deps: Dependencies
+    /// How far ahead of the playhead sound is handed over, as far as segments are produced.
+    private let leadSeconds: Double
     private let condition = NSCondition()
     private var stopped = false
 
@@ -46,8 +48,9 @@ final class LoopbackAudioReader: @unchecked Sendable {
     private var pendingDiscontinuity = true
     private var missStreak = 0
 
-    init(deps: Dependencies) {
+    init(deps: Dependencies, leadSeconds: Double = AudioTapDefaults.leadSeconds) {
         self.deps = deps
+        self.leadSeconds = leadSeconds
     }
 
     func start() {
@@ -83,7 +86,7 @@ final class LoopbackAudioReader: @unchecked Sendable {
         let playhead = deps.playhead() ?? 0
         let decision = AudioTapPacing.decide(lastDecodedEndPTS: lastDecodedEndPTS, playhead: playhead,
                                              previousPlayhead: previousPlayhead,
-                                             leadSeconds: AudioTapDefaults.leadSeconds,
+                                             leadSeconds: leadSeconds,
                                              toleranceSeconds: AudioTapDefaults.toleranceSeconds)
         previousPlayhead = playhead
 
@@ -149,9 +152,10 @@ final class LoopbackAudioReader: @unchecked Sendable {
     }
 
     /// Releases the held buffers that fall inside the lead. `lastDecodedEndPTS` tracks what was
-    /// emitted, so pacing measures the lead the consumer actually has.
+    /// emitted, so pacing measures the lead the consumer actually has. False when nothing went out:
+    /// nothing is due, or the consumer's queue is full, and the worker waits a moment either way.
     private func releaseHeld(playhead: Double) -> Bool {
-        guard let end = held.release(before: playhead + AudioTapDefaults.leadSeconds,
+        guard let end = held.release(before: playhead + leadSeconds,
                                      droppingEndsBefore: playhead - AudioTapDefaults.toleranceSeconds,
                                      emit: deps.emit) else { return false }
         lastDecodedEndPTS = end

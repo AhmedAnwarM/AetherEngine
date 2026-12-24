@@ -89,9 +89,9 @@ enum AudioTapPacing {
 /// time, and a long-GOP source cuts segments of 15 s and more: yielded in one burst, that is
 /// over a hundred buffers into a stream that keeps the newest few hundred at most, so a
 /// consumer lost audio however fast it drained. Held buffers are released once they start
-/// before playhead + lead, and the ones that already ended behind the playhead (the head of
+/// before playhead + lead and the stream has room for them, and the ones that already ended behind the playhead (the head of
 /// the segment an anchor lands in) are dropped, which bounds what is in flight to
-/// tolerance + lead.
+/// tolerance + lead, and to the stream's queue when the lead is longer than that.
 struct AudioTapHeldBuffers {
     private var items: [(start: Double, buffer: AudioTapBuffer)] = []
 
@@ -105,26 +105,28 @@ struct AudioTapHeldBuffers {
     mutating func clear() { items.removeAll() }
 
     /// Emits, in order, every held buffer that starts before `limit`, dropping the ones that
-    /// end before `floor`. A dropped buffer's discontinuity moves to the next one emitted.
+    /// end before `floor`. `emit` returns false when the stream has no room: that buffer and the
+    /// ones after it stay held for the next release. A dropped buffer's discontinuity moves to the next one emitted.
     /// Returns the playlist-axis end of the last buffer consumed, emitted or dropped, nil when
     /// none was due. A dropped one counts: a reader whose whole release fell behind the playhead
     /// (a forward seek before the anchor decode landed) must see that end to reanchor.
     mutating func release(before limit: Double, droppingEndsBefore floor: Double,
-                          emit: (AudioTapBuffer) -> Void) -> Double? {
+                          emit: (AudioTapBuffer) -> Bool) -> Double? {
         var end: Double?
         var consumed = 0
         var carriedDiscontinuity = false
         for item in items {
             guard item.start < limit else { break }
-            consumed += 1
             let itemEnd = item.start + Double(item.buffer.buffer.frameLength) / AudioTapDefaults.sampleRate
-            end = itemEnd
-            guard itemEnd >= floor else {
+            if itemEnd < floor {
                 carriedDiscontinuity = carriedDiscontinuity || item.buffer.discontinuity
-                continue
+            } else {
+                let discontinuity = item.buffer.discontinuity || carriedDiscontinuity
+                guard emit(item.buffer.restamped(discontinuity: discontinuity)) else { break }
+                carriedDiscontinuity = false
             }
-            emit(item.buffer.restamped(discontinuity: item.buffer.discontinuity || carriedDiscontinuity))
-            carriedDiscontinuity = false
+            consumed += 1
+            end = itemEnd
         }
         items.removeFirst(consumed)
         if carriedDiscontinuity, let next = items.first {

@@ -75,6 +75,7 @@ public enum AudioTapProbe {
                 let n = Int(buf.buffer.frameLength)
                 sink.samples.append(contentsOf: UnsafeBufferPointer(
                     start: buf.buffer.floatChannelData![0], count: n))
+                return true
             }
         )
         let reader = LoopbackAudioReader(deps: deps)
