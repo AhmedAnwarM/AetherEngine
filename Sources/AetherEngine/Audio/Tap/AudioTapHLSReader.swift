@@ -154,7 +154,7 @@ final class AudioTapHLSReader: @unchecked Sendable {
     private func releaseHeld(playhead: Double) -> Bool {
         guard let end = held.release(before: playhead + AudioTapDefaults.leadSeconds,
                                      droppingEndsBefore: playhead - AudioTapDefaults.toleranceSeconds,
-                                     emit: deps.emit) else { return false }
+                                     emit: { deps.emit($0); return true }) else { return false }
         lastEmittedEndPTS = end
         return true
     }

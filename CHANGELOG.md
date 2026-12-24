@@ -10,7 +10,15 @@ the public-API contract.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **`installAudioTap(leadSeconds:)` hears as far ahead as the session has buffered.** The tap handed over
+  sound at most 10 s ahead of the playhead. A host that looks for something in the sound before the viewer
+  gets there, such as an intro to offer a skip for, can now ask for a longer lead: on the loopback route it
+  reaches as far as segments are already produced, with decoding as the only cost. nil keeps 10 s, and the
+  remote-HLS and software routes are unchanged. On the loopback route a full stream now holds the reader
+  back instead of dropping buffers, so a consumer slower than the decode loses only what the playhead has
+  passed.
 
 ## [7.86.0] - 2026-12-24
 

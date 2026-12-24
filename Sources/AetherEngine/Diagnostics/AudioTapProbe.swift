@@ -50,7 +50,7 @@ public enum AudioTapProbe {
             segmentData: { idx in cache.peek(index: idx) },
             highestStoredIndex: { cache.highestStoredIndex },
             decodeSegment: { initBlob, seg in decoder.decode(initData: initBlob, segment: seg) },
-            emit: { [sink] buf in sink.emit(buf) }
+            emit: { [sink] buf in sink.emit(buf); return true }
         )
         let reader = LoopbackAudioReader(deps: deps)
         reader.start()

@@ -69,11 +69,11 @@ final class AudioTapPacingTests: XCTestCase {
         var held = AudioTapHeldBuffers()
         var released = 0
         for index in 900..<1050 { held.append(start: Double(index) / 10, buffer: packet(index)) }
-        _ = held.release(before: 105.05, droppingEndsBefore: 93.05) { _ in released += 1 }
+        _ = held.release(before: 105.05, droppingEndsBefore: 93.05) { _ in released += 1; return true }
         for index in 1050..<1200 { held.append(start: Double(index) / 10, buffer: packet(index)) }
-        _ = held.release(before: 105.05, droppingEndsBefore: 93.05) { _ in released += 1 }
+        _ = held.release(before: 105.05, droppingEndsBefore: 93.05) { _ in released += 1; return true }
         var stillHeld = 0
-        _ = held.release(before: .infinity, droppingEndsBefore: -.infinity) { _ in stillHeld += 1 }
+        _ = held.release(before: .infinity, droppingEndsBefore: -.infinity) { _ in stillHeld += 1; return true }
         XCTAssertEqual(released, 121)
         XCTAssertEqual(stillHeld, 149)
     }

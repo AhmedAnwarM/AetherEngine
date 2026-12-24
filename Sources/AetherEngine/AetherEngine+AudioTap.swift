@@ -6,9 +6,10 @@ import Combine
 extension AetherEngine {
 
     /// Install the tap on the currently loaded item and return its buffer stream.
-    /// Mono Float32 48 kHz (`AetherEngine.audioTapFormat`), source-PTS timestamps, lossy under
-    /// pressure, never stalls playback. A consumer that falls more than the stream's queue behind
-    /// loses buffers, and the first one it receives after such a gap carries `discontinuity`. One tap per engine: installing again finishes the
+    /// Mono Float32 48 kHz (`AetherEngine.audioTapFormat`), source-PTS timestamps, never stalls
+    /// playback. On the loopback route the engine holds sound back while the stream's queue is full,
+    /// so a consumer loses only what the playhead has passed; on the other routes one that falls more
+    /// than the queue behind loses buffers. The first buffer after a gap carries `discontinuity`. One tap per engine: installing again finishes the
     /// previous stream. `load()` and `stop()` finish it too (opt-in is per load). With no
     /// active playback session (or a video-only source) the returned stream finishes
     /// immediately.
@@ -30,8 +31,16 @@ extension AetherEngine {
     /// `.dialogue` takes the front-centre channel alone, which keeps a recognizer off the score
     /// and effects of a 5.1 or 7.1 mix, and falls back to the downmix on a source without one.
     /// Each buffer's `channels` reports which it carries. The output format is the same either way.
+    ///
+    /// `leadSeconds` is how far ahead of the playhead the sound is handed over (10 s when nil). On the
+    /// loopback route a longer lead reaches as far as segments are already produced
+    /// (`LoadOptions.forwardBufferSegments`), as fast as the consumer takes them, for a host that
+    /// looks for something before the viewer gets there. It costs decoding, never a request. The
+    /// remote-HLS route keeps 10 s, since it fetches what it hands over, and the software route
+    /// hands over sound as playback decodes it.
     @MainActor
-    public func installAudioTap(channels: AudioTapChannels = .downmix) -> AsyncStream<AudioTapBuffer> {
+    public func installAudioTap(channels: AudioTapChannels = .downmix,
+                                leadSeconds: Double? = nil) -> AsyncStream<AudioTapBuffer> {
         removeAudioTap()
         let controller = AudioTapController()
         audioTapController = controller
@@ -45,7 +54,8 @@ extension AetherEngine {
         switch kind {
         case .loopback:
             stream = controller.makeStream { onStop in
-                guard let reader = makeNativeTapReader(controller: controller, channels: channels) else { return }
+                guard let reader = makeNativeTapReader(controller: controller, channels: channels,
+                                                       leadSeconds: leadSeconds) else { return }
                 reader.start()
                 onStop { reader.stop() }
             }
@@ -92,11 +102,12 @@ extension AetherEngine {
 
     @MainActor
     private func makeNativeTapReader(controller: AudioTapController,
-                                     channels: AudioTapChannels) -> LoopbackAudioReader? {
+                                     channels: AudioTapChannels,
+                                     leadSeconds: Double?) -> LoopbackAudioReader? {
         guard let session = nativeVideoSession,
               let cache = session.cache,
               let provider = session.provider,
-              let yield = controller.makeYield() else { return nil }
+              let offer = controller.makeOffer() else { return nil }
         // Video-only source: no audio pipeline was built, nothing to tap.
         guard session.audioPipelineDescription != nil else {
             EngineLog.emit("[AudioTap] source has no audio track", category: .engine)
@@ -122,9 +133,9 @@ extension AetherEngine {
             segmentData: { [weak cache] idx in cache?.peek(index: idx) },
             highestStoredIndex: { [weak cache] in cache?.highestStoredIndex ?? -1 },
             decodeSegment: { initBlob, seg in decoder.decode(initData: initBlob, segment: seg) },
-            emit: yield
+            emit: offer
         )
-        return LoopbackAudioReader(deps: deps)
+        return LoopbackAudioReader(deps: deps, leadSeconds: max(0, leadSeconds ?? AudioTapDefaults.leadSeconds))
     }
 
     @MainActor

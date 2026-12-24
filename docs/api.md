@@ -435,6 +435,8 @@ Re-install on stream end to follow the new session (#356). This is on purpose. E
 
 Read `audioTapHasDeliverySource` synchronously after installing. `false` means the stream will finish without yielding anything: no session, a video-only source, or a backend with no tap path. Fail loudly then, instead of awaiting an empty stream.
 
+**Further ahead.** `installAudioTap(leadSeconds:)` sets how far ahead of the playhead sound is handed over; nil keeps 10 s. On the loopback route a longer lead reaches as far as segments are already produced (`LoadOptions.forwardBufferSegments`), as fast as the consumer takes them: 300 on a session that buffers five minutes hears those five minutes in the first moments of playback. It costs decoding, never a request. A consumer that is slower than the decode loses nothing there, because the engine holds the sound back while the stream is full. The remote-HLS route keeps 10 s, since it fetches what it hands over, and the software route hands over sound as playback decodes it.
+
 **Dialogue only.** `installAudioTap(channels: .dialogue)` builds the mono output from the front-centre channel alone, not from every channel (#908). On a 5.1 or 7.1 mix the dialogue sits there. A speech recognizer working on the full downmix hears it under the score and effects of the other channels.
 
 - The format does not change.
@@ -1630,7 +1632,7 @@ A settings screen reads `AetherEngine.displayCapabilities` instead of guessing f
 | `selectAudioTrack(index:)` | Session-preserving reload, or an in-place switch on a software live session with a ring. `index` is `TrackInfo.id`. See [Switching audio tracks](#switching-audio-tracks). |
 | `audioShaping`, `setAudioShaping(_:)`, `$audioShapingState` | Shape the session's audio before it reaches the output (AE#923). See [Audio shaping](#audio-shaping). |
 | `normalizationGainDB`, `setNormalizationGain(_:)`, `normalizationGainReport` | Per-track loudness gain on audio-only sessions, lift included. See [Track loudness on audio-only sessions](#track-loudness-on-audio-only-sessions). |
-| `installAudioTap(channels:)`, `removeAudioTap()`, `audioTapHasDeliverySource`, `AetherEngine.audioTapFormat` | Opt-in decoded PCM, mono Float32 48 kHz with source-PTS stamps, off the render path. `channels` is an `AudioTapChannels`: `.downmix` (default) or `.dialogue` (the centre channel alone). See [the audio tap contract](#the-audio-tap-ends-with-its-session). |
+| `installAudioTap(channels:leadSeconds:)`, `removeAudioTap()`, `audioTapHasDeliverySource`, `AetherEngine.audioTapFormat` | Opt-in decoded PCM, mono Float32 48 kHz with source-PTS stamps, off the render path. `channels` is an `AudioTapChannels`: `.downmix` (default) or `.dialogue` (the centre channel alone). See [the audio tap contract](#the-audio-tap-ends-with-its-session). |
 
 **`$audioTracks` on `.remoteBypass`** lists the audio tracks AVPlayer built for the item, normally just the one playing. They are read from their format descriptions:
 

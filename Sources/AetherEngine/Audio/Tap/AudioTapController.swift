@@ -10,9 +10,10 @@ final class AudioTapController {
     /// Registration hook the caller uses to hand back a stop closure for whatever it started.
     typealias StartReader = (_ onStop: (@escaping () -> Void) -> Void) -> Void
 
-    /// The readers release at most tolerance + lead (12 s) ahead of the playhead, about 120
-    /// buffers at the 100 ms chunk floor (#864). Twice that, so a consumer that keeps pace never
-    /// loses one. A consumer that falls behind keeps what is queued and loses what arrives while
+    /// At the default lead the readers release at most tolerance + lead (12 s) ahead of the
+    /// playhead, about 120 buffers at the 100 ms chunk floor (#864). Twice that, so a consumer that
+    /// keeps pace never loses one. The loopback reader waits for room (`makeOffer`), so a longer
+    /// lead needs no longer queue. From the other sources a consumer that falls behind keeps what is queued and loses what arrives while
     /// the queue is full, and the first buffer after that gap carries `discontinuity`: shedding
     /// the oldest instead would drop a buffer the next one cannot be flagged against, since it is
     /// already queued.
@@ -51,6 +52,13 @@ final class AudioTapController {
     func makeYield() -> (@Sendable (AudioTapBuffer) -> Void)? {
         guard !torndown, let filter else { return nil }
         return { buf in filter.accept(buf) }
+    }
+
+    /// Thread-safe delivery for a source that can hold its buffers: false when the queue is full,
+    /// and the same buffer can be offered again. Nil once torn down.
+    func makeOffer() -> (@Sendable (AudioTapBuffer) -> Bool)? {
+        guard !torndown, let filter else { return nil }
+        return { buf in filter.offer(buf) }
     }
 
     /// True when startReader registered a running delivery source. False means nothing will
